@@ -1,0 +1,16 @@
+{
+  "name": "ai-dev-skills",
+  "displayName": "AI Dev Skills",
+  "description": "Practical Agent Skills for AI application development, starting with RAG evaluation diagnosis and single-variable optimization.",
+  "version": "0.2.0",
+  "author": {
+    "name": "SDFDGH234546T",
+    "url": "https://github.com/SDFDGH234546T"
+  },
+  "repository": "https://github.com/SDFDGH234546T/ai-dev-skills",
+  "suggestedPrompts": [
+    "诊断我最近的 RAG 离线评估结果和阶段漏斗",
+    "分析为什么私有知识库切片在 Rerank 后被淘汰",
+    "帮我制定下一轮单变量 RAG 检索优化方案"
+  ]
+}

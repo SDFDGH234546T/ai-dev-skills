@@ -1,0 +1,12 @@
+{
+  "name": "ai-dev-skills",
+  "description": "Practical Agent Skills for AI application development, starting with RAG evaluation diagnosis and single-variable optimization.",
+  "version": "0.2.0",
+  "author": {
+    "name": "SDFDGH234546T",
+    "url": "https://github.com/SDFDGH234546T"
+  },
+  "repository": "https://github.com/SDFDGH234546T/ai-dev-skills",
+  "license": "MIT",
+  "skills": "./skills/"
+}
