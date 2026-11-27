@@ -1,2 +1,64 @@
 # ai-dev-skills
+
 A collection of practical Agent Skills for AI application development, starting with RAG evaluation and optimization. | AI 应用开发实战 Skill 合集，涵盖 RAG 评测与优化、Agent 工程化等工作流。
+
+每个 Skill 都是一个独立目录，遵循 `SKILL.md` + `references/` + `scripts/` 的标准结构，可直接被支持 Agent Skills 的客户端加载。
+
+---
+
+## Skills
+
+| Skill | 说明 | 依赖 |
+|---|---|---|
+| [rag-eval-diagnosis](./rag-eval-diagnosis) | RAG 检索链路的评估诊断与单变量迭代 Runbook。含 5 步排障方法论、5 类高频反模式对照表，以及一个零依赖的评估 CSV + 阶段日志一键诊断脚本。 | Python 3.8+，无第三方包 |
+
+---
+
+## 安装
+
+**全局安装（所有项目可用）**
+
+```bash
+git clone https://github.com/SDFDGH234546T/ai-dev-skills.git
+# 把需要的 skill 目录链接/复制到 skills 根目录
+ln -s "$(pwd)/ai-dev-skills/rag-eval-diagnosis" ~/.workbuddy/skills/rag-eval-diagnosis
+```
+
+Windows 下用软链接需要管理员权限，直接复制即可：
+
+```powershell
+Copy-Item -Recurse ai-dev-skills\rag-eval-diagnosis "$env:USERPROFILE\.workbuddy\skills\"
+```
+
+**项目内安装（随仓库走，团队共享）**
+
+```bash
+git clone https://github.com/SDFDGH234546T/ai-dev-skills.git
+mkdir -p .agents/skills
+cp -r ai-dev-skills/rag-eval-diagnosis .agents/skills/
+```
+
+**只装单个 skill（不 clone 全仓）**
+
+```bash
+curl -L https://github.com/SDFDGH234546T/ai-dev-skills/archive/refs/heads/main.tar.gz \
+  | tar -xz --strip-components=2 --wildcards "*/rag-eval-diagnosis"
+```
+
+---
+
+## 结构约定
+
+```
+<skill-name>/
+├── SKILL.md            # 必需。YAML frontmatter（name / description）+ 正文指令
+├── README.md           # 面向人类的说明：解决什么问题、如何安装、前置约定
+├── references/         # 可选。按需加载的深度资料，避免撑大 SKILL.md
+└── scripts/            # 可选。可执行脚本，尽量零依赖、参数化、无硬编码路径
+```
+
+---
+
+## License
+
+MIT, see [LICENSE](./LICENSE).
