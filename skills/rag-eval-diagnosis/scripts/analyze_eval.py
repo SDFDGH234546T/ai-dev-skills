@@ -5,17 +5,19 @@ RAG 离线评估一键诊断脚本（零第三方依赖，仅使用 Python 标�
 核心能力：
 1. 自动扫描并对比多轮离线评估 CSV（默认匹配 eval/result*.csv），输出各轮均值与最新轮 Delta；
 2. 展开最新一轮逐题明细，自动标注 RECALL=0 与疑似 Ragas F1 详尽回答惩罚（CHECK_F1_VERBOSE）；
-3. 自动解析最新阶段日志文件，输出每题 2a/3-RRF/4a/4b/5 漏斗摘要、节点耗时与风险告警（如本地库归零）。
+3. 解析标准 JSONL 阶段日志（默认匹配 logs/**/eval_*.jsonl），输出每题检索/融合/精排/截断/生成输入漏斗、
+   节点耗时与风险告警（私有库归零、Rerank 耗时异常）。
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import math
-import re
 import sys
 from pathlib import Path
+from typing import Any
 
 DEFAULT_METRICS = [
     "Faithfulness",
@@ -25,11 +27,24 @@ DEFAULT_METRICS = [
     "Answer Correctness",
 ]
 
+DEFAULT_KB_SOURCES = ("kb", "milvus", "local", "private")
 
-def _safe_float(val: str | None) -> float | None:
+
+def force_utf8() -> None:
+    """Windows 下管道默认可能是 cp1252/cp936，统一强制 UTF-8 避免中文输出报错。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
+
+
+def _safe_float(val: Any) -> float | None:
     if val is None:
         return None
-    text = val.strip()
+    if isinstance(val, (int, float)):
+        return None if math.isnan(float(val)) else float(val)
+    text = str(val).strip()
     if not text or text.lower() == "nan":
         return None
     try:
@@ -60,10 +75,10 @@ def _resolve_metrics(rows: list[dict[str, str]], requested: list[str] | None) ->
     matched = [m for m in DEFAULT_METRICS if m in cols]
     if matched:
         return matched
-    # 通用兜底：自动识别包含数值的评估指标列
     inferred: list[str] = []
+    ignored = {"question", "query", "answer", "response", "contexts", "ground_truth", "reference", "id", "query_id"}
     for col in cols:
-        if col.lower() in {"question", "query", "answer", "response", "contexts", "ground_truth", "reference"}:
+        if col.lower() in ignored:
             continue
         if any(_safe_float(r.get(col)) is not None for r in rows):
             inferred.append(col)
@@ -173,112 +188,172 @@ def report_csv_comparison(
         print(f"Q{idx:<3} | {score_str} | {tag}{q_text}")
 
 
-def _discover_latest_log(logs_dir: Path) -> Path | None:
+def _discover_latest_trace(logs_dir: Path) -> Path | None:
     if not logs_dir.exists():
         return None
-    candidates = [p for p in logs_dir.rglob("eval_*.log") if p.is_file()]
+    candidates = [p for p in logs_dir.rglob("eval_*.jsonl") if p.is_file()]
     if not candidates:
-        candidates = [p for p in logs_dir.rglob("*.log") if p.is_file()]
+        candidates = [p for p in logs_dir.rglob("*.jsonl") if p.is_file()]
     if not candidates:
         return None
     return sorted(candidates, key=lambda p: (p.stat().st_mtime, str(p)))[-1]
 
 
-def _compact_chunk_line(line: str) -> str:
-    """将日志中的长切片行压缩为高信息密度摘要，确保 title/from 不被截断。"""
-    rank = re.search(r"\[#\d+\]", line)
-    ctype = re.search(r"type=(\w+)", line)
-    score = re.search(r"score=([^\s|]+)", line)
-    src = re.search(r"from=([^|]+)", line)
-    title = re.search(r"title=([^|\r\n]+)", line)
+def _load_jsonl_records(trace_path: Path) -> tuple[list[dict[str, Any]], dict[str, Any] | None, int]:
+    queries: list[dict[str, Any]] = []
+    summary: dict[str, Any] | None = None
+    bad_lines = 0
+
+    with trace_path.open("r", encoding="utf-8-sig", errors="replace") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                bad_lines += 1
+                continue
+            if not isinstance(obj, dict):
+                bad_lines += 1
+                continue
+            if obj.get("record_type") == "run_summary":
+                summary = obj
+            else:
+                queries.append(obj)
+
+    return queries, summary, bad_lines
+
+
+def _format_chunk(chunk: dict[str, Any], default_rank: int) -> str:
+    rank = chunk.get("rank", default_rank)
+    source = chunk.get("source") or chunk.get("type") or "-"
+    score = _safe_float(chunk.get("score"))
+    score_str = f"{score:.4f}" if score is not None else "-"
+    title = str(chunk.get("title") or chunk.get("chunk_id") or "-").replace("\n", " ").strip()[:45]
+    origin = chunk.get("from") or chunk.get("channel") or ""
+
     parts = [
-        rank.group(0) if rank else "[#?]",
-        f"type={ctype.group(1)}" if ctype else "",
-        f"score={score.group(1)}" if score else "",
-        f"title={title.group(1).strip()[:45]}" if title else "",
-        f"from={src.group(1).strip()}" if src else "",
+        f"[#{rank}]",
+        f"source={source}",
+        f"score={score_str}",
+        f"title={title}",
     ]
-    return " | ".join(p for p in parts if p)
+    if origin:
+        parts.append(f"from={str(origin).strip()}")
+    return " | ".join(parts)
 
 
-def _extract_ranked_lines(block: str, stage_prefix: str, limit: int) -> list[str]:
-    pattern = re.compile(
-        rf"\[{re.escape(stage_prefix)}.*?\n((?:  \[#\d+\].*\n(?:      内容:.*\n)?)+)"
-    )
-    m = pattern.search(block)
-    if not m:
+def _format_source_counts(counts: dict[str, Any]) -> str:
+    return ", ".join(f"{k}={v}" for k, v in counts.items())
+
+
+def report_trace_funnel(
+    trace_path: Path,
+    top_n: int = 5,
+    kb_sources: tuple[str, ...] = DEFAULT_KB_SOURCES,
+    rerank_warn_ms: int = 5000,
+) -> list[str]:
+    if not trace_path.exists():
+        print(f"[WARN] Trace 文件不存在：{trace_path}")
         return []
-    lines = [_compact_chunk_line(ln.strip()) for ln in m.group(1).splitlines() if ln.strip().startswith("[#")]
-    return lines[:limit]
 
-
-def report_log_funnel(log_path: Path, top_n: int = 5) -> None:
-    if not log_path.exists():
-        print(f"[WARN] 日志文件不存在：{log_path}")
-        return
-
-    text = log_path.read_text(encoding="utf-8", errors="replace")
-    blocks = re.split(r"(?=\[\d+/\d+\] 开始执行 RAG 推理)", text)[1:]
-    if not blocks:
-        print(f"[WARN] 未在日志中匹配到标准评估题目块：{log_path}")
-        return
+    queries, summary, bad_lines = _load_jsonl_records(trace_path)
+    if bad_lines:
+        print(f"[WARN] Trace 文件包含 {bad_lines} 行非法 JSON，已跳过：{trace_path}")
+    if not queries:
+        print(f"[WARN] 未在 Trace 文件中找到有效的评估题目记录：{trace_path}")
+        return []
 
     print()
     print("=" * 92)
-    print(f"三、阶段漏斗与告警诊断 ({log_path})")
+    print(f"三、阶段漏斗与告警诊断 ({trace_path})")
     print("=" * 92)
 
+    kb_set = {s.lower() for s in kb_sources}
     alerts: list[str] = []
-    for idx, block in enumerate(blocks, 1):
-        q_m = re.search(r"问题=([^\r\n]+)", block)
-        q_text = q_m.group(1).strip() if q_m else "-"
-        print(f"\n--- Q{idx}: {q_text} ---")
 
-        m_clean = re.search(r"\[2a查询净化\][^\r\n]+", block)
-        if m_clean:
-            print(f"  {m_clean.group(0)}")
+    for idx, rec in enumerate(queries, 1):
+        qid = str(rec.get("query_id") or f"Q{idx}")
+        q_text = str(rec.get("question") or rec.get("query") or "-").replace("\n", " ").strip()
+        print(f"\n--- {qid}: {q_text} ---")
 
-        s2a = _extract_ranked_lines(block, "阶段2a-普通向量召回", 3)
-        if s2a:
-            print("  [2a Top3]")
-            for ln in s2a:
-                print(f"    {ln}")
+        cleanup = rec.get("query_cleanup")
+        if isinstance(cleanup, dict) and (cleanup.get("raw") or cleanup.get("cleaned")):
+            print(f"  [Query Cleanup] raw={cleanup.get('raw', '-')} -> cleaned={cleanup.get('cleaned', '-')}")
 
-        s3 = _extract_ranked_lines(block, "阶段3-RRF多路融合", 3)
-        if s3:
-            print("  [3-RRF Top3]")
-            for ln in s3:
-                print(f"    {ln}")
+        stages = rec.get("stages") if isinstance(rec.get("stages"), dict) else {}
 
-        s4a = _extract_ranked_lines(block, "阶段4a-精排打分排序后", top_n)
-        if s4a:
-            print(f"  [4a Rerank Top{top_n}]")
-            for ln in s4a:
-                print(f"    {ln}")
+        retrieval = stages.get("retrieval")
+        if isinstance(retrieval, list) and retrieval:
+            print("  [Stage 2 Retrieval Top3]")
+            for r_idx, chunk in enumerate(retrieval[:3], 1):
+                if isinstance(chunk, dict):
+                    print(f"    {_format_chunk(chunk, r_idx)}")
 
-        m_4b = re.search(r"\[阶段4b-(?:分路动态截断|动态断崖截断)\][^\r\n]+", block)
-        if m_4b:
-            print(f"  {m_4b.group(0)}")
+        fusion = stages.get("fusion")
+        if isinstance(fusion, list) and fusion:
+            print("  [Stage 3 RRF/Fusion Top3]")
+            for r_idx, chunk in enumerate(fusion[:3], 1):
+                if isinstance(chunk, dict):
+                    print(f"    {_format_chunk(chunk, r_idx)}")
 
-        m_s5 = re.search(r"\[阶段5-答案生成输入\][^\r\n]+", block)
-        if m_s5:
-            s5_line = m_s5.group(0)
-            print(f"  {s5_line}")
-            m_src = re.search(r"(?:milvus|kb|local)=(\d+),\s*web=(\d+)", s5_line)
-            if m_src and int(m_src.group(1)) == 0:
-                alerts.append(f"Q{idx}: Stage 5 送入 LLM 的私有库切片为 0（警惕网页挤占或假繁荣）")
+        rerank = stages.get("rerank")
+        if isinstance(rerank, list) and rerank:
+            print(f"  [Stage 4a Rerank Top{top_n}]")
+            for r_idx, chunk in enumerate(rerank[:top_n], 1):
+                if isinstance(chunk, dict):
+                    print(f"    {_format_chunk(chunk, r_idx)}")
 
-        durs = re.findall(r"\[(node_\w+)\] 节点完成.*?耗时=(\d+)ms", block)
-        if durs:
-            dur_str = ", ".join(f"{n}={ms}ms" for n, ms in durs)
-            print(f"  [耗时] {dur_str}")
-            for n, ms in durs:
-                if n == "node_rerank" and int(ms) > 5000:
-                    alerts.append(f"Q{idx}: node_rerank 耗时异常偏高 ({ms}ms)")
+        cutoff = stages.get("cutoff")
+        if isinstance(cutoff, dict):
+            cutoff_summary = cutoff.get("summary")
+            if cutoff_summary:
+                print(f"  [Stage 4b Cutoff] {cutoff_summary}")
+            elif isinstance(cutoff.get("kept_by_source"), dict):
+                dropped = cutoff.get("dropped_count")
+                suffix = f" | dropped={dropped}" if dropped is not None else ""
+                print(f"  [Stage 4b Cutoff] kept=({_format_source_counts(cutoff['kept_by_source'])}){suffix}")
 
-    total_m = re.search(r"\[step_2_run_rag_queries\] 步骤完成，耗时=(\d+)ms", text)
-    if total_m:
-        print(f"\n总 RAG 推理耗时: {int(total_m.group(1)) / 1000:.2f}s")
+        gen_in = stages.get("generation_input")
+        if isinstance(gen_in, dict):
+            src_counts = gen_in.get("source_counts") if isinstance(gen_in.get("source_counts"), dict) else {}
+            total_chunks = gen_in.get("total_chunks")
+            if total_chunks is None and src_counts:
+                total_chunks = sum(int(v) for v in src_counts.values() if isinstance(v, (int, float)))
+            entities = rec.get("entities")
+            parts: list[str] = []
+            if entities:
+                parts.append(f"entities={entities}")
+            if total_chunks is not None:
+                src_str = f" ({_format_source_counts(src_counts)})" if src_counts else ""
+                parts.append(f"chunks={total_chunks}{src_str}")
+            if gen_in.get("history_turns") is not None:
+                parts.append(f"history_turns={gen_in['history_turns']}")
+            if parts:
+                print(f"  [Stage 5 Generation Input] {' | '.join(parts)}")
+
+            if src_counts:
+                kb_total = sum(
+                    int(v)
+                    for k, v in src_counts.items()
+                    if str(k).lower() in kb_set and isinstance(v, (int, float))
+                )
+                if kb_total == 0:
+                    alerts.append(f"{qid}: Stage 5 送入 LLM 的私有库切片为 0（警惕网页挤占或假繁荣）")
+
+        latencies = rec.get("latencies_ms")
+        if isinstance(latencies, dict) and latencies:
+            dur_str = ", ".join(f"{k}={v}ms" for k, v in latencies.items())
+            print(f"  [Latency] {dur_str}")
+            for node_name, ms in latencies.items():
+                ms_val = _safe_float(ms)
+                if ms_val is not None and "rerank" in str(node_name).lower() and ms_val > rerank_warn_ms:
+                    alerts.append(f"{qid}: {node_name} 耗时异常偏高 ({int(ms_val)}ms > {rerank_warn_ms}ms)")
+
+    if isinstance(summary, dict) and _safe_float(summary.get("total_duration_ms")) is not None:
+        total_ms = float(summary["total_duration_ms"])
+        print(f"\n总 RAG 推理耗时: {total_ms / 1000:.2f}s")
 
     print("\n[诊断告警汇总]")
     if alerts:
@@ -287,23 +362,52 @@ def report_log_funnel(log_path: Path, top_n: int = 5) -> None:
     else:
         print("  [OK] 未发现私有库归零或 Rerank 耗时异常。")
 
+    return alerts
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="RAG 离线评估结果与阶段日志一键诊断工具")
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="RAG 离线评估结果与标准 JSONL 阶段日志一键诊断工具")
     parser.add_argument("--eval-dir", type=Path, default=Path("eval"), help="评估 CSV 目录（默认 eval）")
     parser.add_argument("--csv-pattern", type=str, default="result*.csv", help="CSV 文件匹配模式（默认 result*.csv）")
     parser.add_argument("--latest-csv", type=Path, default=None, help="指定展开逐题明细的 CSV 文件")
     parser.add_argument("--metrics", type=str, default=None, help="自定义评估列名，逗号分隔（默认自动识别 Ragas 指标）")
-    parser.add_argument("--logs-dir", type=Path, default=Path("logs"), help="日志根目录（默认 logs）")
-    parser.add_argument("--log-path", type=Path, default=None, help="指定要解析的评估日志路径")
-    parser.add_argument("--top-n", type=int, default=5, help="阶段 4a 展示前 N 条（默认 5）")
+    parser.add_argument("--logs-dir", type=Path, default=Path("logs"), help="JSONL Trace 日志根目录（默认 logs）")
+    parser.add_argument(
+        "--trace-path",
+        "--log-path",
+        dest="trace_path",
+        type=Path,
+        default=None,
+        help="指定要解析的 JSONL Trace 文件路径",
+    )
+    parser.add_argument("--top-n", type=int, default=5, help="Stage 4a Rerank 展示前 N 条（默认 5）")
+    parser.add_argument(
+        "--kb-sources",
+        type=str,
+        default=",".join(DEFAULT_KB_SOURCES),
+        help="视为私有知识库的 source 名称列表，逗号分隔（默认 kb,milvus,local,private）",
+    )
+    parser.add_argument("--rerank-warn-ms", type=int, default=5000, help="Rerank 耗时告警阈值毫秒数（默认 5000）")
     parser.add_argument("--csv-only", action="store_true", help="仅输出 CSV 多轮对比")
-    parser.add_argument("--log-only", action="store_true", help="仅输出日志阶段漏斗")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--trace-only",
+        "--log-only",
+        dest="trace_only",
+        action="store_true",
+        help="仅输出 JSONL 阶段漏斗",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    force_utf8()
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     requested_metrics = [m.strip() for m in args.metrics.split(",") if m.strip()] if args.metrics else None
+    kb_sources = tuple(s.strip() for s in args.kb_sources.split(",") if s.strip()) or DEFAULT_KB_SOURCES
 
-    if not args.log_only:
+    if not args.trace_only:
         report_csv_comparison(
             args.eval_dir,
             latest_csv=args.latest_csv,
@@ -312,11 +416,16 @@ def main() -> int:
         )
 
     if not args.csv_only:
-        log_path = args.log_path or _discover_latest_log(args.logs_dir)
-        if log_path:
-            report_log_funnel(log_path, top_n=args.top_n)
+        trace_path = args.trace_path or _discover_latest_trace(args.logs_dir)
+        if trace_path:
+            report_trace_funnel(
+                trace_path,
+                top_n=args.top_n,
+                kb_sources=kb_sources,
+                rerank_warn_ms=args.rerank_warn_ms,
+            )
         else:
-            print(f"[WARN] 未在 {args.logs_dir} 找到可用日志文件。")
+            print(f"[WARN] 未在 {args.logs_dir} 找到可用 JSONL Trace 文件（eval_*.jsonl / *.jsonl）。")
 
     return 0
 

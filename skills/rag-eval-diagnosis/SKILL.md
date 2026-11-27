@@ -18,29 +18,24 @@ description: >-
 
 ## Step 1：运行一键诊断并核查阶段可观测性
 
-如果项目已有离线评估结果（如 `eval/result*.csv`）和阶段日志（如 `logs/**/eval_*.log`），先运行内置的零依赖诊断脚本 [scripts/analyze_eval.py](./scripts/analyze_eval.py)：
+如果项目已有离线评估结果（如 `eval/result*.csv`）和标准 JSONL 阶段日志（如 `logs/**/eval_*.jsonl`），先在**项目根目录**运行本 Skill 目录下的零依赖诊断脚本 [scripts/analyze_eval.py](./scripts/analyze_eval.py)：
 
 ```bash
-# 项目内安装（.agent/skills/）
-python .agent/skills/rag-eval-diagnosis/scripts/analyze_eval.py
-
-# 全局安装（~/.agent/skills/）
-python ~/.agent/skills/rag-eval-diagnosis/scripts/analyze_eval.py
+python <path-to-this-skill>/scripts/analyze_eval.py
 ```
 
-> 脚本以**当前工作目录**为基准查找 `eval/` 与 `logs/`，请在项目根目录执行；放置位置不同时用 `--eval-dir` / `--logs-dir` 显式指定。
+> 脚本以**当前工作目录**为基准查找 `eval/` 与 `logs/`；路径不同时使用 `--eval-dir` / `--logs-dir` / `--latest-csv` / `--trace-path` 显式指定。
+> 常用参数：`--metrics <col1,col2,...>`、`--top-n 5`、`--kb-sources kb,milvus,local,private`、`--rerank-warn-ms 5000`、`--csv-only`、`--trace-only`。
 
-常用参数：`--eval-dir <dir>`、`--logs-dir <dir>`、`--latest-csv <path>`、`--log-path <path>`、`--metrics <col1,col2,...>`、`--top-n 5`、`--csv-only`、`--log-only`。
-
-若当前项目尚无阶段日志，**第一步必须先补齐日志再做优化**，确保以下 5 个阶段同时记录 **保留切片 + 淘汰切片**：
+若当前项目尚无阶段日志，**第一步必须先按 [references/trace-schema.md](./references/trace-schema.md) 补齐 JSONL Trace 打点再做优化**，确保以下 5 个阶段同时记录 **保留切片 + 淘汰切片**：
 
 1. **阶段 1（问句改写与主体识别）**：原始问句、改写问句、提取实体、实体匹配得分与路由决策。
 2. **阶段 2（多路粗排召回）**：每路检索词、元数据过滤表达式、命中排名、原始分、切片 ID/标题。
 3. **阶段 3（RRF / 多路融合）**：融合前去重总数、每条切片的来源路与原排名、保留 Top-K 与**被截断列表**。
 4. **阶段 4（Rerank 精排）**：截断前全量打分与来源类型（私有库 `kb/milvus` vs `web`）、断崖/门槛触发原因与**淘汰列表**。
-5. **阶段 5（生成输入）**：最终送入 LLM 的**各来源切片计数**（如 `milvus=3, web=2`）。
+5. **阶段 5（生成输入）**：最终送入 LLM 的**各来源切片计数**（如 `kb=4, web=2`）。
 
-**隔离规范**：每次离线评估必须输出带时间戳的独立结果文件与独立日志文件，避免覆盖历史基线或触发文件占用错误。
+**隔离规范**：每次离线评估必须输出带时间戳的独立结果文件与独立 JSONL Trace 文件，避免覆盖历史基线或触发文件占用错误。
 
 ---
 
