@@ -26,8 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         # 3.9 是脚本下限（海象运算符 + from __future__ import annotations）。
-        # 注意 ubuntu-latest 已是 26.04，官方清单没有 3.9 的 x64 构建，
-        # 所以 3.9 必须钉在 22.04；3.12/3.13 用最新镜像即可。
+        # ubuntu-latest 已是 26.04，官方清单没有 3.9 的 x64 构建，所以 3.9 钉在 22.04。
         include:
           - python-version: "3.9"
             os: ubuntu-22.04
@@ -43,7 +42,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Validate skill structure and frontmatter
+      - name: Validate skill structure and manifests
         run: python .github/scripts/validate_skills.py
 
       - name: Byte-compile all Python files
@@ -54,14 +53,15 @@ jobs:
           find . -name '*.py' -not -path './.git/*' -print0 | xargs -0 python -m py_compile
           echo "OK: all Python files compile"
 
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
   smoke:
     name: smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # Windows 一起跑：脚本里大量用 Path 拼接与子进程，
-        # 这类代码在 POSIX 上过、在 Windows 上因路径分隔符或控制台编码挂掉，是最常见的跨平台坑。
         os: [ubuntu-latest, windows-latest]
 
     defaults:
@@ -77,3 +77,6 @@ jobs:
 
       - name: Smoke-test skill scripts
         run: python .github/scripts/smoke_test.py
+
+      - name: Run cross-platform unit tests
+        run: python -m unittest discover -s tests -v

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """对合集内每个 skill 的脚本做冒烟测试。
 
-约定：scripts/ 下的脚本都是可直接运行的 CLI。因此对每个脚本跑两种情况：
+约定：skills/<skill-name>/scripts/ 下的脚本都是可直接运行的 CLI。因此对每个脚本跑两种情况：
 
   1. `--help` —— 验证参数定义本身不报错（argparse 构造失败会在这里暴露）
   2. 空目录下无参运行 —— 验证「没有输入数据」时是优雅降级（WARN + exit 0），
@@ -19,6 +19,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+SKILLS_ROOT = ROOT / "skills"
 SKIP_DIRS = {".git", ".github", "node_modules", "__pycache__", ".venv"}
 TIMEOUT = 120
 
@@ -33,8 +34,10 @@ def force_utf8() -> None:
 
 
 def find_scripts() -> list[Path]:
+    if not SKILLS_ROOT.exists():
+        return []
     found = []
-    for candidate in sorted(ROOT.rglob("*.py")):
+    for candidate in sorted(SKILLS_ROOT.rglob("*.py")):
         if any(part in SKIP_DIRS for part in candidate.parts):
             continue
         if candidate.parent.name != "scripts":
@@ -44,8 +47,6 @@ def find_scripts() -> list[Path]:
 
 
 def run(args: list[str], cwd: Path) -> tuple[int, str]:
-    # 子进程也强制 UTF-8：被测脚本里全是中文输出，父子两端编码必须一致，
-    # 否则 Windows 上不是父进程崩就是日志变问号。
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     try:
         proc = subprocess.run(
@@ -60,7 +61,7 @@ def run(args: list[str], cwd: Path) -> tuple[int, str]:
         )
     except subprocess.TimeoutExpired:
         return 124, f"超时（>{TIMEOUT}s）"
-    except OSError as exc:  # 例如解释器不可执行
+    except OSError as exc:
         return 127, str(exc)
     return proc.returncode, (proc.stdout + proc.stderr).strip()
 
@@ -69,7 +70,7 @@ def main() -> int:
     force_utf8()
     scripts = find_scripts()
     if not scripts:
-        print("[FAIL] 未在 skills 的 scripts/ 下找到任何 .py")
+        print("[FAIL] 未在 skills/*/scripts/ 下找到任何 .py")
         return 1
 
     failures: list[str] = []
@@ -105,7 +106,7 @@ def main() -> int:
 
 
 def _indent(text: str, prefix: str = "       ") -> str:
-    lines = text.splitlines()[-15:]  # 只回显尾部，避免刷屏
+    lines = text.splitlines()[-15:]
     return "\n".join(prefix + line for line in lines)
 
 
