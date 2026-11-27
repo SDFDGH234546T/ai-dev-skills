@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: validate (py ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.9 是下限（脚本用了海象运算符 + from __future__ import annotations），
+        # 3.12/3.13 覆盖当前主流区间，避免只在单一版本上「碰巧能跑」。
+        python-version: ["3.9", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Validate skill structure and frontmatter
+        run: python .github/scripts/validate_skills.py
+
+      - name: Byte-compile all Python files
+        run: |
+          set -euo pipefail
+          count=$(find . -name '*.py' -not -path './.git/*' | wc -l)
+          echo "compiling $count file(s)"
+          find . -name '*.py' -not -path './.git/*' -print0 | xargs -0 python -m py_compile
+          echo "OK: all Python files compile"
+
+  smoke:
+    name: smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows 一起跑：脚本里大量用 Path 拼接和子进程，
+        # 这类代码在 POSIX 上过、在 Windows 上挂是最常见的跨平台坑。
+        os: [ubuntu-latest, windows-latest]
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Smoke-test skill scripts
+        run: python .github/scripts/smoke_test.py
