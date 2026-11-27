@@ -141,7 +141,17 @@ def find_skills() -> list[Path]:
     return found
 
 
+def force_utf8() -> None:
+    """Windows 下管道默认是 cp1252/cp936，print 中文会直接抛 UnicodeEncodeError。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
+
+
 def main() -> int:
+    force_utf8()
     skills = find_skills()
     if not skills:
         print("[FAIL] 未找到任何 SKILL.md，仓库结构可能被破坏")

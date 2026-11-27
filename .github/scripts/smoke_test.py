@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SKIP_DIRS = {".git", ".github", "node_modules", "__pycache__", ".venv"}
 TIMEOUT = 120
+
+
+def force_utf8() -> None:
+    """Windows 下管道默认是 cp1252/cp936，print 中文会直接抛 UnicodeEncodeError。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
 
 
 def find_scripts() -> list[Path]:
@@ -34,9 +44,19 @@ def find_scripts() -> list[Path]:
 
 
 def run(args: list[str], cwd: Path) -> tuple[int, str]:
+    # 子进程也强制 UTF-8：被测脚本里全是中文输出，父子两端编码必须一致，
+    # 否则 Windows 上不是父进程崩就是日志变问号。
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     try:
         proc = subprocess.run(
-            args, cwd=str(cwd), capture_output=True, text=True, timeout=TIMEOUT
+            args,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         return 124, f"超时（>{TIMEOUT}s）"
@@ -46,6 +66,7 @@ def run(args: list[str], cwd: Path) -> tuple[int, str]:
 
 
 def main() -> int:
+    force_utf8()
     scripts = find_scripts()
     if not scripts:
         print("[FAIL] 未在 skills 的 scripts/ 下找到任何 .py")

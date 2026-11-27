@@ -13,21 +13,33 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # 被测脚本与校验脚本都输出中文，统一钉死 UTF-8，
+  # 避免 Windows runner 的 cp1252 管道编码把 print 变成 UnicodeEncodeError。
+  PYTHONIOENCODING: utf-8
+
 jobs:
   validate:
     name: validate (py ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # 3.9 是下限（脚本用了海象运算符 + from __future__ import annotations），
-        # 3.12/3.13 覆盖当前主流区间，避免只在单一版本上「碰巧能跑」。
-        python-version: ["3.9", "3.12", "3.13"]
+        # 3.9 是脚本下限（海象运算符 + from __future__ import annotations）。
+        # 注意 ubuntu-latest 已是 26.04，官方清单没有 3.9 的 x64 构建，
+        # 所以 3.9 必须钉在 22.04；3.12/3.13 用最新镜像即可。
+        include:
+          - python-version: "3.9"
+            os: ubuntu-22.04
+          - python-version: "3.12"
+            os: ubuntu-latest
+          - python-version: "3.13"
+            os: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -48,8 +60,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows 一起跑：脚本里大量用 Path 拼接和子进程，
-        # 这类代码在 POSIX 上过、在 Windows 上挂是最常见的跨平台坑。
+        # Windows 一起跑：脚本里大量用 Path 拼接与子进程，
+        # 这类代码在 POSIX 上过、在 Windows 上因路径分隔符或控制台编码挂掉，是最常见的跨平台坑。
         os: [ubuntu-latest, windows-latest]
 
     defaults:
@@ -57,9 +69,9 @@ jobs:
         shell: bash
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
