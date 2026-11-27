@@ -20,26 +20,37 @@ A collection of practical Agent Skills for AI application development, starting 
 
 ## 安装
 
+> 下文用 `~/.agent/skills/` 代表**任意 agent 客户端的 user-level skills 根目录**。不同客户端叫法不同，装之前先确认自己用的是哪个：
+
+| 客户端 | user-level（所有项目） | project-level（随仓库） |
+|---|---|---|
+| 通用约定（本文） | `~/.agent/skills/` | `.agent/skills/` |
+| WorkBuddy | `~/.workbuddy/skills/` | `.workbuddy/skills/` |
+| Claude Code | `~/.claude/skills/` | `.claude/skills/` |
+
+下文命令里的 `~/.agent/skills/` 换成上表对应路径即可。
+
 **全局安装（所有项目可用）**
 
 ```bash
 git clone https://github.com/SDFDGH234546T/ai-dev-skills.git
-# 把需要的 skill 目录链接/复制到 skills 根目录
-ln -s "$(pwd)/ai-dev-skills/rag-eval-diagnosis" ~/.workbuddy/skills/rag-eval-diagnosis
+# 软链接优于复制：以后 git pull 就能直接更新已安装的 skill
+mkdir -p ~/.agent/skills
+ln -s "$(pwd)/ai-dev-skills/rag-eval-diagnosis" ~/.agent/skills/rag-eval-diagnosis
 ```
 
-Windows 下用软链接需要管理员权限，直接复制即可：
+Windows 下软链接需要管理员权限，直接复制即可：
 
 ```powershell
-Copy-Item -Recurse ai-dev-skills\rag-eval-diagnosis "$env:USERPROFILE\.workbuddy\skills\"
+Copy-Item -Recurse ai-dev-skills\rag-eval-diagnosis "$env:USERPROFILE\.agent\skills\"
 ```
 
 **项目内安装（随仓库走，团队共享）**
 
 ```bash
 git clone https://github.com/SDFDGH234546T/ai-dev-skills.git
-mkdir -p .agents/skills
-cp -r ai-dev-skills/rag-eval-diagnosis .agents/skills/
+mkdir -p .agent/skills
+cp -r ai-dev-skills/rag-eval-diagnosis .agent/skills/
 ```
 
 **只装单个 skill（不 clone 全仓）**

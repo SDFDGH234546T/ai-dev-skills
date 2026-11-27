@@ -21,11 +21,11 @@ description: >-
 如果项目已有离线评估结果（如 `eval/result*.csv`）和阶段日志（如 `logs/**/eval_*.log`），先运行内置的零依赖诊断脚本 [scripts/analyze_eval.py](./scripts/analyze_eval.py)：
 
 ```bash
-# 项目内安装（.agents/skills/ 或 .workbuddy/skills/）
-python .agents/skills/rag-eval-diagnosis/scripts/analyze_eval.py
+# 项目内安装（.agent/skills/）
+python .agent/skills/rag-eval-diagnosis/scripts/analyze_eval.py
 
-# 全局安装（~/.workbuddy/skills/）
-python ~/.workbuddy/skills/rag-eval-diagnosis/scripts/analyze_eval.py
+# 全局安装（~/.agent/skills/）
+python ~/.agent/skills/rag-eval-diagnosis/scripts/analyze_eval.py
 ```
 
 > 脚本以**当前工作目录**为基准查找 `eval/` 与 `logs/`，请在项目根目录执行；放置位置不同时用 `--eval-dir` / `--logs-dir` 显式指定。

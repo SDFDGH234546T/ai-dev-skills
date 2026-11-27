@@ -24,26 +24,29 @@
 
 本 skill 隶属于 [`ai-dev-skills`](https://github.com/SDFDGH234546T/ai-dev-skills) 合集，单独安装时只需拷出本目录。
 
+> 下文用 `~/.agent/skills/` 代表**任意 agent 客户端的 user-level skills 根目录**。WorkBuddy 是 `~/.workbuddy/skills/`，Claude Code 是 `~/.claude/skills/`，换成你所用客户端的路径即可。
+
 **方式一：全局安装（推荐，所有项目可用）**
 
 ```bash
 git clone https://github.com/SDFDGH234546T/ai-dev-skills.git
-cp -r ai-dev-skills/rag-eval-diagnosis ~/.workbuddy/skills/
+mkdir -p ~/.agent/skills
+cp -r ai-dev-skills/rag-eval-diagnosis ~/.agent/skills/
 ```
 
 Windows（PowerShell）：
 
 ```powershell
 git clone https://github.com/SDFDGH234546T/ai-dev-skills.git
-Copy-Item -Recurse ai-dev-skills\rag-eval-diagnosis "$env:USERPROFILE\.workbuddy\skills\"
+Copy-Item -Recurse ai-dev-skills\rag-eval-diagnosis "$env:USERPROFILE\.agent\skills\"
 ```
 
 **方式二：项目内安装（随仓库走，团队共享）**
 
 ```bash
 git clone https://github.com/SDFDGH234546T/ai-dev-skills.git
-mkdir -p .agents/skills
-cp -r ai-dev-skills/rag-eval-diagnosis .agents/skills/
+mkdir -p .agent/skills
+cp -r ai-dev-skills/rag-eval-diagnosis .agent/skills/
 ```
 
 **方式三：zip 解压**
@@ -58,7 +61,7 @@ cp -r ai-dev-skills/rag-eval-diagnosis .agents/skills/
 在**项目根目录**执行（脚本以当前目录为基准找 `eval/` 和 `logs/`）：
 
 ```bash
-python .agents/skills/rag-eval-diagnosis/scripts/analyze_eval.py
+python .agent/skills/rag-eval-diagnosis/scripts/analyze_eval.py
 ```
 
 输出分三段：
